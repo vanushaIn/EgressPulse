@@ -1,0 +1,131 @@
+---
+# Install a single-node k3s cluster and deploy EgressPulse with kustomize.
+#
+# This playbook is an alternative to the Terraform cloud-init bootstrap for
+# existing Ubuntu/Debian VPS hosts:
+#
+#   cp inventory.example.ini inventory.ini   # edit host and key
+#   ansible-playbook playbook.yml
+#
+# For a multi-node cluster run the playbook against every host; only the first
+# inventory host is treated as the k3s server and the others join it.
+- name: Deploy EgressPulse on k3s
+  hosts: egress
+  become: true
+  gather_facts: true
+
+  vars:
+    egress_repo_url: "https://github.com/egresspulse/egress-pulse.git"
+    egress_repo_version: "main"
+    egress_repo_path: "/opt/egress-pulse"
+    egress_kustomize_overlay: "deploy/k8s/overlays/prod"
+    egress_namespace: "egress-pulse"
+    k3s_channel: "stable"
+    k3s_server: "{{ groups['egress'][0] }}"
+    k3s_server_ip: "{{ hostvars[k3s_server].ansible_host }}"
+    k3s_token_file: "/var/lib/rancher/k3s/server/node-token"
+
+  tasks:
+    - name: Install base packages
+      ansible.builtin.apt:
+        name:
+          - curl
+          - ca-certificates
+          - git
+          - jq
+          - open-iscsi
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Load required kernel modules
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/k3s.conf
+        mode: "0644"
+        content: |
+          br_netfilter
+          overlay
+
+    - name: Configure sysctl for k3s
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/90-k3s.conf
+        mode: "0644"
+        content: |
+          net.bridge.bridge-nf-call-iptables = 1
+          net.bridge.bridge-nf-call-ip6tables = 1
+          net.ipv4.ip_forward = 1
+      notify: Apply sysctl
+
+    - name: Install k3s server on the first host
+      ansible.builtin.shell: |
+        set -euo pipefail
+        curl -sfL https://get.k3s.io | \
+          INSTALL_K3S_CHANNEL="{{ k3s_channel }}" \
+          INSTALL_K3S_EXEC="server --disable traefik --disable servicelb --write-kubeconfig-mode 600 --tls-san {{ k3s_server_ip }}" \
+          sh -s -
+      args:
+        creates: /usr/local/bin/k3s
+      when: inventory_hostname == k3s_server
+
+    - name: Read the k3s join token
+      ansible.builtin.slurp:
+        src: "{{ k3s_token_file }}"
+      register: k3s_token_raw
+      when: inventory_hostname == k3s_server
+
+    - name: Install k3s agents on additional hosts
+      ansible.builtin.shell: |
+        set -euo pipefail
+        curl -sfL https://get.k3s.io | \
+          INSTALL_K3S_CHANNEL="{{ k3s_channel }}" \
+          K3S_URL="https://{{ k3s_server_ip }}:6443" \
+          K3S_TOKEN="{{ hostvars[k3s_server].k3s_token_raw.content | b64decode | trim }}" \
+          sh -s -
+      args:
+        creates: /usr/local/bin/k3s
+      when: inventory_hostname != k3s_server
+
+    - name: Wait for the Kubernetes API
+      ansible.builtin.command: k3s kubectl get nodes
+      register: k3s_nodes
+      until: k3s_nodes.rc == 0
+      retries: 30
+      delay: 5
+      changed_when: false
+      when: inventory_hostname == k3s_server
+
+    - name: Clone the EgressPulse repository
+      ansible.builtin.git:
+        repo: "{{ egress_repo_url }}"
+        version: "{{ egress_repo_version }}"
+        dest: "{{ egress_repo_path }}"
+        update: true
+      when: inventory_hostname == k3s_server
+
+    - name: Apply the kustomize overlay
+      ansible.builtin.command:
+        cmd: "k3s kubectl apply -k {{ egress_kustomize_overlay }}"
+        chdir: "{{ egress_repo_path }}"
+      register: egress_apply
+      changed_when: "'unchanged' not in egress_apply.stdout"
+      when: inventory_hostname == k3s_server
+
+    - name: Wait for the control plane Deployment
+      ansible.builtin.command:
+        cmd: >-
+          k3s kubectl -n {{ egress_namespace }} rollout status
+          deployment/egresspulse-api --timeout=180s
+      changed_when: false
+      when: inventory_hostname == k3s_server
+
+    - name: Wait for the agent DaemonSet
+      ansible.builtin.command:
+        cmd: >-
+          k3s kubectl -n {{ egress_namespace }} rollout status
+          daemonset/egresspulse-agent --timeout=180s
+      changed_when: false
+      when: inventory_hostname == k3s_server
+
+  handlers:
+    - name: Apply sysctl
+      ansible.builtin.command: sysctl --system

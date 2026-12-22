@@ -1,0 +1,32 @@
+# Copy to terraform.tfvars (git-ignored) and fill in your values.
+# Authentication: export YC_TOKEN (OAuth/IAM token) or configure the yc CLI;
+# cloud_id and folder_id are required.
+
+project_name = "egress-pulse"
+environment  = "dev"
+cloud_id     = "b1gxxxxxxxxxxxxxxxxx"
+folder_id    = "b1gxxxxxxxxxxxxxxxxx"
+zone         = "ru-central1-a"
+
+# Never commit real admin networks or keys. Replace with your office or
+# operator egress address (one /32 is enough for a single operator).
+admin_cidrs = ["203.0.113.10/32"]
+
+ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@example"
+
+# Managed Kubernetes (default) or a single VPS with k3s.
+enable_managed_k8s = true
+node_count         = 2
+node_cores         = 2
+node_memory_gb     = 4
+node_disk_gb       = 50
+
+# VPS alternative:
+# enable_managed_k8s = false
+# vps_count          = 1
+# vps_cores          = 2
+# vps_memory_gb      = 4
+# vps_disk_gb        = 40
+
+create_bucket = true
+bucket_prefix = "egress-pulse-artifacts"
