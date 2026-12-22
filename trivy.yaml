@@ -1,0 +1,25 @@
+# Trivy configuration used by the CI configuration scan.
+# The Dockerfile and Kubernetes manifests are scanned for misconfigurations.
+scan:
+  scanners:
+    - misconfig
+  skip-dirs:
+    - .git
+    - .github
+    - tests
+    - dist
+    - docs
+    - infra
+  skip-files:
+    - requirements.txt
+    - requirements-dev.txt
+    - pyproject.toml
+
+misconfiguration:
+  include-non-failures: false
+
+severity:
+  - CRITICAL
+  - HIGH
+
+exit-code: 0

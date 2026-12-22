@@ -1,0 +1,127 @@
+name: CD
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target overlay
+        type: choice
+        options:
+          - dev
+          - prod
+        default: dev
+      dry_run:
+        description: Only run the server-side dry-run (do not apply)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-${{ github.ref }}-${{ github.event.inputs.environment || 'prod' }}
+  cancel-in-progress: false
+
+env:
+  KUBECONFORM_VERSION: v0.6.7
+  KUBERNETES_VERSION: "1.32.0"
+
+jobs:
+  validate:
+    name: Validate manifests and configuration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Render kustomize overlays
+        run: |
+          mkdir -p dist
+          kubectl kustomize deploy/k8s/base > dist/base.yaml
+          kubectl kustomize deploy/k8s/overlays/dev > dist/dev.yaml
+          kubectl kustomize deploy/k8s/overlays/prod > dist/prod.yaml
+
+      - name: Install kubeconform
+        run: |
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | sudo tar xz -C /usr/local/bin kubeconform
+
+      - name: kubeconform (strict)
+        run: |
+          for manifest in dist/base.yaml dist/dev.yaml dist/prod.yaml; do
+            kubeconform -strict -summary -kubernetes-version "${KUBERNETES_VERSION}" -output text "$manifest"
+          done
+
+      - name: promtool check rules
+        run: |
+          docker run --rm -v "$PWD/observability/prometheus:/etc/prometheus:ro" \
+            --entrypoint promtool prom/prometheus:v2.54.1 check rules /etc/prometheus/alerts.yml
+
+      - name: promtool check config
+        run: |
+          docker run --rm -v "$PWD/observability/prometheus:/etc/prometheus:ro" \
+            --entrypoint promtool prom/prometheus:v2.54.1 check config /etc/prometheus/prometheus.yml
+          docker run --rm -v "$PWD/observability/prometheus:/etc/prometheus:ro" \
+            --entrypoint promtool prom/prometheus:v2.54.1 check config /etc/prometheus/prometheus-k8s.yml
+
+      - name: Validate Grafana dashboard JSON and compose file
+        run: |
+          python3 -c "import json; d=json.load(open('observability/grafana/dashboards/egresspulse-overview.json')); assert d['uid']=='egresspulse-overview'; print('dashboard panels:', len(d['panels']))"
+          docker compose config --quiet
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rendered-manifests
+          path: dist/
+          retention-days: 7
+
+  dry-run:
+    name: Server-side dry-run (${{ github.event.inputs.environment || 'prod' }})
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment || 'prod' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rendered-manifests
+          path: dist/
+
+      - name: Check for kubeconfig secret
+        id: kube
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          if [ -z "$KUBECONFIG_B64" ]; then
+            echo "KUBECONFIG_B64 is not configured; skipping cluster dry-run."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure kubectl
+        if: steps.kube.outputs.available == 'true'
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          mkdir -p "$HOME/.kube"
+          printf '%s' "$KUBECONFIG_B64" | base64 -d > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+          kubectl version --client
+
+      - name: Server-side dry-run
+        if: steps.kube.outputs.available == 'true'
+        env:
+          TARGET_ENV: ${{ github.event.inputs.environment || 'prod' }}
+        run: |
+          kubectl apply --server-side --dry-run=server -f "dist/${TARGET_ENV}.yaml"
+
+      - name: Apply on manual dispatch (dry_run=false)
+        if: github.event_name == 'workflow_dispatch' && steps.kube.outputs.available == 'true' && github.event.inputs.dry_run == 'false'
+        env:
+          TARGET_ENV: ${{ github.event.inputs.environment }}
+        run: |
+          kubectl apply --server-side -f "dist/${TARGET_ENV}.yaml"
+          kubectl -n egress-pulse rollout status deployment/egresspulse-api --timeout=180s
+          kubectl -n egress-pulse rollout status daemonset/egresspulse-agent --timeout=180s
