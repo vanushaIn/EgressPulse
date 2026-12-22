@@ -1,0 +1,101 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: egresspulse-agent
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: agent
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: egress-pulse
+      app.kubernetes.io/component: agent
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: egress-pulse
+        app.kubernetes.io/component: agent
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "9100"
+    spec:
+      serviceAccountName: egresspulse
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 20
+      # The agent binds its transport endpoint on loopback inside the pod and
+      # serves /metrics on 9100; neither hostNetwork nor privileged mode is
+      # required.
+      dnsPolicy: ClusterFirst
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: ghcr.io/egresspulse/egress-pulse:1.0.0
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -m
+            - egresspulse
+            - agent
+          envFrom:
+            - configMapRef:
+                name: egresspulse-agent-config
+          ports:
+            - name: metrics
+              containerPort: 9100
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            initialDelaySeconds: 3
+            periodSeconds: 15
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/egresspulse
+            - name: tmp
+              mountPath: /tmp
+          # The upstream transport engine binary is not shipped in the image.
+          # Either build a derived image that copies it to
+          # /opt/egresspulse/bin/aether, or mount it and set EGRESSPULSE_AETHER.
+          # Without the binary the agent logs a warning and runs direct
+          # baseline probes (lab/CI mode); metrics and API reporting still work.
+      volumes:
+        - name: data
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

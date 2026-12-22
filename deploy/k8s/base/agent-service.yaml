@@ -1,0 +1,20 @@
+# Headless Service: DNS returns every agent pod address, which matches how
+# Prometheus discovers and scrapes each DaemonSet pod directly on :9100.
+apiVersion: v1
+kind: Service
+metadata:
+  name: egresspulse-agent
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: agent
+spec:
+  type: ClusterIP
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: agent
+  ports:
+    - name: metrics
+      port: 9100
+      targetPort: metrics
+      protocol: TCP

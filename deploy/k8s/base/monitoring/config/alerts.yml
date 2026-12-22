@@ -1,0 +1,58 @@
+# Alerting rules for EgressPulse.
+# Thresholds follow the product SLOs:
+#   * probe failure rate > 20% over 5 minutes (per profile);
+#   * upload throughput < 1 Mbit/s while probes succeed;
+#   * HTTP/3 -> HTTP/2 fallback spike (>= 3 fallbacks in 15 minutes).
+
+groups:
+  - name: egresspulse-probes
+    interval: 30s
+    rules:
+      - alert: EgressPulseProbeFailureRate
+        expr: |
+          100 * sum by (profile) (increase(egresspulse_probes_total{result="failure"}[5m]))
+          /
+          clamp_min(sum by (profile) (increase(egresspulse_probes_total[5m])), 1)
+          > 20
+        for: 5m
+        labels:
+          severity: warning
+          component: egresspulse
+        annotations:
+          summary: "Probe failure rate > 20% for {{ $labels.profile }}"
+          description: >-
+            {{ $value | printf "%.1f" }}% of synthetic probes for profile
+            {{ $labels.profile }} failed over the last 5 minutes (threshold 20%).
+          runbook: "docs/RUNBOOK.md#probe-failure-rate"
+
+      - alert: EgressPulseUploadMbps
+        expr: |
+          min_over_time(egresspulse_upload_mbps[10m]) < 1
+          and on(profile, target, transport)
+          egresspulse_probe_success == 1
+        for: 5m
+        labels:
+          severity: warning
+          component: egresspulse
+        annotations:
+          summary: "Upload throughput < 1 Mbit/s for {{ $labels.profile }}"
+          description: >-
+            Upload throughput for profile {{ $labels.profile }} towards
+            {{ $labels.target }} over {{ $labels.transport }} stayed below
+            1 Mbit/s for 5 minutes while probes were succeeding.
+          runbook: "docs/RUNBOOK.md#throughput-degradation"
+
+      - alert: EgressPulseFallbackSpike
+        expr: |
+          sum by (profile) (increase(egresspulse_h2_h3_fallback_total[15m])) >= 3
+        for: 0m
+        labels:
+          severity: info
+          component: egresspulse
+        annotations:
+          summary: "HTTP/3 to HTTP/2 fallback spike for {{ $labels.profile }}"
+          description: >-
+            {{ $value | printf "%.0f" }} automatic HTTP/3 -> HTTP/2 fallbacks
+            for profile {{ $labels.profile }} in the last 15 minutes. The
+            profile stays on HTTP/2 until the transport session is recreated.
+          runbook: "docs/RUNBOOK.md#http3-fallback"

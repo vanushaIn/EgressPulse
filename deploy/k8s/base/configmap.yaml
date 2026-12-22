@@ -1,0 +1,95 @@
+# Agent and API configuration. Probe profiles can be changed through the API
+# at runtime; the seed below is only used when the profile store is empty.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: egresspulse-agent-config
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: agent
+data:
+  EGRESSPULSE_PROFILES: "http2-probe,http3-probe,nat64-transition"
+  EGRESSPULSE_METRICS_HOST: "0.0.0.0"
+  EGRESSPULSE_METRICS_PORT: "9100"
+  EGRESSPULSE_INTERVAL: "60"
+  EGRESSPULSE_TIMEOUT: "20"
+  EGRESSPULSE_API_URL: "http://egresspulse-api:8080"
+  EGRESSPULSE_DATA_DIR: "/var/lib/egresspulse"
+  EGRESSPULSE_LOG_FORMAT: "json"
+  EGRESSPULSE_LOG_LEVEL: "info"
+  EGRESSPULSE_TRANSPORT: "auto"
+  EGRESSPULSE_NAT64: "GB"
+  EGRESSPULSE_INNER_MTU: "1280"
+  EGRESSPULSE_LAB_BRIDGE: "false"
+  # Optional: assert the observed egress region (two-letter country code).
+  # EGRESSPULSE_EXPECTED_REGION: "GB"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: egresspulse-api-config
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: api
+data:
+  EGRESSPULSE_PROFILES_PATH: "/var/lib/egresspulse/profiles.json"
+  EGRESSPULSE_PROFILES_SEED: "/etc/egresspulse/seed/profiles.json"
+  EGRESSPULSE_LOG_LEVEL: "info"
+  EGRESSPULSE_DATA_DIR: "/var/lib/egresspulse"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: egresspulse-profiles-seed
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: api
+data:
+  profiles.json: |
+    [
+      {
+        "name": "http2-probe",
+        "description": "HTTP/2 transport path with a 1280-byte inner MTU",
+        "aether_args": ["--masque", "--h2"],
+        "transport": "h2",
+        "fallback": null,
+        "inner_mtu": 1280,
+        "nat64": null,
+        "targets": ["https://www.cloudflare.com/cdn-cgi/trace"],
+        "speed_target": "https://speed.cloudflare.com",
+        "download_bytes": 2097152,
+        "upload_bytes": 1048576,
+        "interval_seconds": 60.0,
+        "expected_region": null
+      },
+      {
+        "name": "http3-probe",
+        "description": "HTTP/3 transport path with automatic HTTP/2 fallback",
+        "aether_args": ["--masque"],
+        "transport": "h3",
+        "fallback": "h2",
+        "inner_mtu": 1280,
+        "nat64": null,
+        "targets": ["https://www.cloudflare.com/cdn-cgi/trace"],
+        "speed_target": "https://speed.cloudflare.com",
+        "download_bytes": 2097152,
+        "upload_bytes": 1048576,
+        "interval_seconds": 60.0,
+        "expected_region": null
+      },
+      {
+        "name": "nat64-transition",
+        "description": "Chained NAT64 transition profile (HTTP/3, 1280-byte MTU, GB)",
+        "aether_args": ["--gool"],
+        "transport": "h3",
+        "fallback": "h2",
+        "inner_mtu": 1280,
+        "nat64": "GB",
+        "targets": ["https://www.cloudflare.com/cdn-cgi/trace"],
+        "speed_target": "https://speed.cloudflare.com",
+        "download_bytes": 2097152,
+        "upload_bytes": 1048576,
+        "interval_seconds": 60.0,
+        "expected_region": null
+      }
+    ]

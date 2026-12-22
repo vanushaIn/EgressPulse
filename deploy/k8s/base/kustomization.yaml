@@ -1,0 +1,58 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: egress-pulse
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: egress-pulse
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - serviceaccounts.yaml
+  - rbac.yaml
+  - configmap.yaml
+  - secret.yaml
+  - pvc.yaml
+  - api-deployment.yaml
+  - api-service.yaml
+  - agent-daemonset.yaml
+  - agent-service.yaml
+  - networkpolicy.yaml
+  - monitoring/prometheus.yaml
+  - monitoring/alertmanager.yaml
+  - monitoring/grafana.yaml
+  - monitoring/loki.yaml
+  - monitoring/promtail.yaml
+
+# Monitoring configuration is generated from files so a content change
+# produces a new ConfigMap hash and rolls the consuming pod. The copies under
+# monitoring/config are byte-identical to their canonical sources under
+# observability/ (checked by tests/test_observability_assets.py;
+# `make sync-observability` refreshes them).
+configMapGenerator:
+  - name: egresspulse-prometheus-config
+    files:
+      - monitoring/config/prometheus.yml
+      - monitoring/config/alerts.yml
+  - name: egresspulse-alertmanager-config
+    files:
+      - monitoring/config/alertmanager.yml
+  - name: egresspulse-grafana-provisioning
+    files:
+      - monitoring/config/grafana-datasources.yml
+      - monitoring/config/grafana-dashboards.yml
+      - monitoring/config/grafana-dashboard.json
+  - name: egresspulse-loki-config
+    files:
+      - monitoring/config/loki-config.yml
+  - name: egresspulse-promtail-config
+    files:
+      - monitoring/config/promtail-config.yml
+
+generatorOptions:
+  disableNameSuffixHash: false
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: monitoring

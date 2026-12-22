@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Development overlay: shorter probe interval, debug logging and a dev-only
+# Grafana password. Do not use these values in a shared environment.
+
+namespace: egress-pulse
+
+resources:
+  - ../../base
+  - networkpolicy-dev.yaml
+
+labels:
+  - pairs:
+      app.kubernetes.io/environment: dev
+    includeSelectors: false
+
+images:
+  - name: ghcr.io/egresspulse/egress-pulse
+    newTag: 1.0.0-dev
+
+patches:
+  - path: patch-agent-config.yaml
+  - path: patch-api-config.yaml
+  - path: patch-secret.yaml

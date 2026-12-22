@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: egresspulse-agent-config
+data:
+  EGRESSPULSE_INTERVAL: "15"
+  EGRESSPULSE_TIMEOUT: "10"
+  EGRESSPULSE_LOG_LEVEL: "debug"

@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: egress-pulse
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/part-of: egress-pulse
+    # All EgressPulse workloads run as non-root, drop all capabilities and use
+    # the RuntimeDefault seccomp profile.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

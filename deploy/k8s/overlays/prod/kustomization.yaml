@@ -1,0 +1,37 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Production overlay.
+#
+# Prerequisites before applying:
+#   1. Nodes that should run probes carry the label
+#      egresspulse.io/egress-node=true (or remove the nodeSelector patch).
+#   2. The image ghcr.io/egresspulse/egress-pulse:1.0.0 is published by the CD
+#      workflow (or override newTag in a release commit).
+#   3. The Secret egresspulse-monitoring-secrets exists. The placeholder from
+#      the base is deleted here on purpose; provision the real Secret with
+#      External Secrets Operator / Sealed Secrets or:
+#        kubectl -n egress-pulse create secret generic egresspulse-monitoring-secrets \
+#          --from-literal=grafana-admin-password="$(openssl rand -base64 24)"
+#      See docs/adr/0002-secrets-management.md.
+
+namespace: egress-pulse
+
+resources:
+  - ../../base
+
+labels:
+  - pairs:
+      app.kubernetes.io/environment: prod
+    includeSelectors: false
+
+images:
+  - name: ghcr.io/egresspulse/egress-pulse
+    newTag: 1.0.0
+
+patches:
+  - path: patch-agent-prod.yaml
+  - path: patch-api-prod.yaml
+  - path: patch-pvc-prod.yaml
+  - path: patch-prometheus-prod.yaml
+  - path: patch-secret-delete.yaml

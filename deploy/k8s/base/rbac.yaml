@@ -1,0 +1,69 @@
+# Least-privilege RBAC for Prometheus pod discovery.
+#
+# The application ServiceAccount (egresspulse) intentionally has no RBAC
+# bindings: the API and the agent do not call the Kubernetes API and run with
+# automountServiceAccountToken: false. Prometheus only needs read access to
+# pods, services and endpoints to discover the agent metrics endpoints.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: egresspulse-prometheus
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: monitoring
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["services", "endpoints"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: egresspulse-prometheus
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: egresspulse-prometheus
+subjects:
+  - kind: ServiceAccount
+    name: egresspulse-prometheus
+    namespace: egress-pulse
+---
+# Promtail only needs to list and watch pods to discover containers and their
+# labels for log relabelling.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: egresspulse-promtail
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: monitoring
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: egresspulse-promtail
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: egresspulse-promtail
+subjects:
+  - kind: ServiceAccount
+    name: egresspulse-promtail
+    namespace: egress-pulse

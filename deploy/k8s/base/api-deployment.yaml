@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: egresspulse-api
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: api
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    # The JSON profile store lives on a ReadWriteOnce volume and has a single
+    # writer; recreate the pod instead of running two writers during rollout.
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: egress-pulse
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: egress-pulse
+        app.kubernetes.io/component: api
+    spec:
+      serviceAccountName: egresspulse
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 15
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: ghcr.io/egresspulse/egress-pulse:1.0.0
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -m
+            - egresspulse
+            - api
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8080"
+            - --profiles-path
+            - /var/lib/egresspulse/profiles.json
+            - --seed
+            - /etc/egresspulse/seed/profiles.json
+          envFrom:
+            - configMapRef:
+                name: egresspulse-api-config
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/egresspulse
+            - name: seed
+              mountPath: /etc/egresspulse/seed
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: egresspulse-api-data
+        - name: seed
+          configMap:
+            name: egresspulse-profiles-seed
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

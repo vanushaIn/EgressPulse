@@ -1,0 +1,196 @@
+# Local EgressPulse stack: API, probe agent, Prometheus, Alertmanager,
+# Grafana, Loki and Promtail.
+#
+#   docker compose up -d --build
+#   open http://localhost:3000  (Grafana, admin / $GF_SECURITY_ADMIN_PASSWORD)
+#   open http://localhost:9090  (Prometheus)
+#
+# The agent image does not contain the upstream transport engine binary.
+# Put it at ./bin/aether (or ./bin/aether.exe) or set EGRESSPULSE_DIRECT=true.
+# Without the binary the agent logs a warning and runs direct baseline probes.
+
+name: egress-pulse
+
+services:
+  api:
+    build:
+      context: .
+      args:
+        VERSION: "1.0.0"
+    image: egress-pulse:local
+    command:
+      - python
+      - -m
+      - egresspulse
+      - api
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --profiles-path
+      - /var/lib/egresspulse/profiles.json
+    environment:
+      EGRESSPULSE_DATA_DIR: /var/lib/egresspulse
+      EGRESSPULSE_LOG_LEVEL: info
+    ports:
+      - "8080:8080"
+    volumes:
+      - api-data:/var/lib/egresspulse
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).status == 200 else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+
+  agent:
+    image: egress-pulse:local
+    depends_on:
+      api:
+        condition: service_healthy
+    command:
+      - python
+      - -m
+      - egresspulse
+      - agent
+      - --profiles
+      - ${EGRESSPULSE_PROFILES:-http2-probe,http3-probe,nat64-transition}
+      - --metrics-host
+      - 0.0.0.0
+      - --metrics-port
+      - "9100"
+      - --interval
+      - ${EGRESSPULSE_INTERVAL:-60}
+      - --api-url
+      - http://api:8080
+    environment:
+      EGRESSPULSE_DATA_DIR: /var/lib/egresspulse
+      AETHER_BINARY: /opt/egresspulse/bin/aether
+      EGRESSPULSE_LOG_FORMAT: json
+      EGRESSPULSE_LOG_LEVEL: ${EGRESSPULSE_LOG_LEVEL:-info}
+      EGRESSPULSE_TRANSPORT: ${EGRESSPULSE_TRANSPORT:-auto}
+      EGRESSPULSE_NAT64: ${EGRESSPULSE_NAT64:-GB}
+      EGRESSPULSE_INNER_MTU: ${EGRESSPULSE_INNER_MTU:-1280}
+      EGRESSPULSE_LAB_BRIDGE: ${EGRESSPULSE_LAB_BRIDGE:-false}
+      EGRESSPULSE_DIRECT: ${EGRESSPULSE_DIRECT:-false}
+      EGRESSPULSE_TARGETS: ${EGRESSPULSE_TARGETS:-}
+    ports:
+      - "9100:9100"
+    volumes:
+      - agent-data:/var/lib/egresspulse
+      - ./bin:/opt/egresspulse/bin:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:9100/healthz', timeout=3).status == 200 else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      agent:
+        condition: service_started
+      alertmanager:
+        condition: service_started
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GF_SECURITY_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-egresspulse-dev}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_DEFAULT_THEME: dark
+    ports:
+      - "3000:3000"
+    volumes:
+      # Mount individual provisioning files: the directory also holds the
+      # Kubernetes datasource variant (datasources-k8s.yml), which Grafana
+      # would otherwise load alongside the compose one.
+      - ./observability/grafana/provisioning/datasources/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+      - ./observability/grafana/provisioning/dashboards/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - loki
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.1.1
+    command:
+      - -config.file=/etc/loki/loki-config.yml
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./observability/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki-data:/loki
+    restart: unless-stopped
+
+  promtail:
+    image: grafana/promtail:3.1.1
+    command:
+      - -config.file=/etc/promtail/promtail-config.yml
+    volumes:
+      - ./observability/loki/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+    restart: unless-stopped
+
+volumes:
+  api-data:
+  agent-data:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:
+  loki-data:

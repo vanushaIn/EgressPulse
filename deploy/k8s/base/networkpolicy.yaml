@@ -1,0 +1,258 @@
+# NetworkPolicies for the egress-pulse namespace.
+#
+# Model: default-deny all ingress and egress, then allow only the flows the
+# system needs:
+#   * DNS to kube-dns for every pod;
+#   * agent -> public internet (probe targets and upstream transport) and
+#     agent -> API (result reporting);
+#   * Prometheus -> agent :9100 (scrape);
+#   * agent -> API :8080 (results) and operators in namespaces labelled
+#     egresspulse.io/control-plane-access=true;
+#   * monitoring components -> each other, the Kubernetes API (service
+#     discovery) and HTTPS (Alertmanager webhooks).
+#
+# Cluster-specific values (the Kubernetes API server address, a separate
+# monitoring namespace, ingress controllers) are adjusted in overlays.
+# See docs/adr/0003-egress-networkpolicy.md.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egresspulse-default-deny
+  labels:
+    app.kubernetes.io/name: egress-pulse
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egresspulse-allow-dns
+  labels:
+    app.kubernetes.io/name: egress-pulse
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egresspulse-agent-egress
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: agent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: egress-pulse
+      app.kubernetes.io/component: agent
+  policyTypes:
+    - Egress
+  egress:
+    # Synthetic probes and the upstream transport towards public addresses.
+    # UDP is allowed to all public ports because the chained transport may
+    # negotiate a high UDP port; tighten this in overlays once the transport
+    # endpoint ports are pinned (see ADR 0003).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 80
+        - protocol: UDP
+    # Result reporting to the control plane.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: egress-pulse
+              app.kubernetes.io/component: api
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egresspulse-agent-metrics-ingress
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: agent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: egress-pulse
+      app.kubernetes.io/component: agent
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: egress-pulse
+              app.kubernetes.io/component: prometheus
+        - namespaceSelector:
+            matchLabels:
+              egresspulse.io/monitoring-access: "true"
+      ports:
+        - protocol: TCP
+          port: 9100
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egresspulse-api-ingress
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: api
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: egress-pulse
+      app.kubernetes.io/component: api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: egress-pulse
+              app.kubernetes.io/component: agent
+        - namespaceSelector:
+            matchLabels:
+              egresspulse.io/control-plane-access: "true"
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egresspulse-monitoring-egress
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: monitoring
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values:
+          - prometheus
+          - alertmanager
+          - grafana
+          - loki
+          - promtail
+  policyTypes:
+    - Egress
+  egress:
+    # Prometheus scrapes every agent pod on :9100.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: egress-pulse
+              app.kubernetes.io/component: agent
+      ports:
+        - protocol: TCP
+          port: 9100
+    # Prometheus <-> Alertmanager, Grafana -> Prometheus/Loki and
+    # Promtail -> Loki.
+    - to:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values:
+                  - prometheus
+                  - alertmanager
+                  - grafana
+                  - loki
+                  - promtail
+      ports:
+        - protocol: TCP
+          port: 9090
+        - protocol: TCP
+          port: 9093
+        - protocol: TCP
+          port: 3000
+        - protocol: TCP
+          port: 3100
+    # Kubernetes API for Prometheus pod/service discovery and Alertmanager
+    # webhook delivery. The API server address is cluster-specific and is not
+    # excluded here; narrow it in overlays when the control-plane CIDR is
+    # known.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egresspulse-monitoring-ingress
+  labels:
+    app.kubernetes.io/name: egress-pulse
+    app.kubernetes.io/component: monitoring
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values:
+          - prometheus
+          - alertmanager
+          - grafana
+          - loki
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values:
+                  - prometheus
+                  - alertmanager
+                  - grafana
+                  - loki
+                  - promtail
+        - namespaceSelector:
+            matchLabels:
+              egresspulse.io/monitoring-access: "true"
+      ports:
+        - protocol: TCP
+          port: 9090
+        - protocol: TCP
+          port: 9093
+        - protocol: TCP
+          port: 3000
+        - protocol: TCP
+          port: 3100
