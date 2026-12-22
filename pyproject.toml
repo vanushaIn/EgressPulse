@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "egress-pulse"
+version = "1.0.0"
+description = "EgressPulse: synthetic connectivity and network-resilience monitoring (agent, probe engine, control plane)."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110,<1.0",
+    "uvicorn>=0.29,<1.0",
+    "pydantic>=2.6,<3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+    "pyyaml>=6.0",
+    "ruff>=0.6",
+    "mypy>=1.10",
+]
+
+[project.scripts]
+egresspulse = "egresspulse.__main__:main"
+egresspulse-agent = "egresspulse.agent:main"
+egresspulse-api = "egresspulse.api:main"
+
+[tool.setuptools.packages.find]
+include = ["egresspulse*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["egresspulse"]
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = false

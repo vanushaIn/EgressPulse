@@ -1,0 +1,58 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Build outputs
+build/
+dist/
+dist-*/
+*.spec
+!packaging/*.spec
+
+# Transport engine binaries (not part of the repository)
+aether
+aether.exe
+aether-*.exe
+
+# Runtime data
+data/
+*.log
+*.jsonl
+.env
+.env.*
+secrets.env
+kubeconfig
+kubeconfig.*
+*.kubeconfig
+*.pem
+*.key
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+!*.tfvars.example
+crash.log
+override.tf
+override.tf.json
+
+# Ansible
+infra/ansible/inventory.ini
+infra/ansible/hosts.ini
+*.retry
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
