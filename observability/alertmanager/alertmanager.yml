@@ -1,0 +1,41 @@
+# Alertmanager configuration for the local stack.
+#
+# The default receiver intentionally has no integrations: alerts are visible in
+# the Alertmanager UI (http://localhost:9093). Add a webhook, Slack, Telegram
+# or email receiver for real notifications; examples are commented below.
+
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: default
+  group_by:
+    - alertname
+    - profile
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+inhibit_rules:
+  # A failing probe makes throughput measurements meaningless.
+  - source_matchers:
+      - alertname="EgressPulseProbeFailureRate"
+    target_matchers:
+      - alertname=~"EgressPulseUploadMbps|EgressPulseFallbackSpike"
+    equal:
+      - profile
+
+receivers:
+  - name: default
+    # Example webhook receiver:
+    # webhook_configs:
+    #   - url: https://alerts.example.internal/hooks/egresspulse
+    #     send_resolved: true
+    #
+    # Example email receiver:
+    # email_configs:
+    #   - to: network-oncall@example.internal
+    #     from: alertmanager@example.internal
+    #     smarthost: smtp.example.internal:587
+    #     auth_username: alertmanager
+    #     auth_password_file: /etc/alertmanager/smtp-password
